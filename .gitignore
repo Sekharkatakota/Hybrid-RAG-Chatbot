@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.streamlit/secrets.toml
+chroma_db/*
+!chroma_db/.gitkeep
+uploaded_files/*
+!uploaded_files/.gitkeep
+chat_history.db
+.deps/

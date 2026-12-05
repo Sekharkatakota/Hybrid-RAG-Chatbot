@@ -1,0 +1,32 @@
+services:
+  backend:
+    build: .
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    environment:
+      RAG_GOOGLE_API_KEY: ${RAG_GOOGLE_API_KEY:-}
+      GENAI_GOOGLE_API_KEY: ${GENAI_GOOGLE_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      EMBED_MODEL: ${EMBED_MODEL:-BAAI/bge-small-en-v1.5}
+      TEMPERATURE: ${TEMPERATURE:-0.2}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-hybrid-rag-chatbot}
+      CHROMA_DIR: /app/chroma_db
+      UPLOAD_DIR: /app/uploaded_files
+    volumes:
+      - ./chroma_db:/app/chroma_db
+      - ./uploaded_files:/app/uploaded_files
+      - ./chat_history.db:/app/chat_history.db
+
+  frontend:
+    build: .
+    command: streamlit run frontend/app.py --server.address=0.0.0.0 --server.port=8501
+    ports:
+      - "8501:8501"
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
