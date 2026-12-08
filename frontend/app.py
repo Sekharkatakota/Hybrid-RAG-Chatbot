@@ -12,10 +12,11 @@ import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").strip().rstrip("/")
 
 
 def _normalize_saved_content(content: Any) -> str:
+    """Convert saved model content blocks into displayable text."""
     if isinstance(content, str):
         if content.lstrip().startswith("[") and re.search(
             r"""['"]type['"]\s*:""", content
@@ -45,6 +46,7 @@ def _normalize_saved_content(content: Any) -> str:
 
 
 def _normalize_saved_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize saved messages and merge adjacent messages from one role."""
     normalized: list[dict[str, Any]] = []
     for item in messages:
         if not isinstance(item, dict):
@@ -61,6 +63,7 @@ def _normalize_saved_messages(messages: list[dict[str, Any]]) -> list[dict[str, 
 
 
 def _request_error_detail(exc: requests.RequestException) -> str:
+    """Extract a useful detail string from an HTTP request error."""
     response = exc.response
     if response is None:
         return str(exc)
@@ -120,19 +123,21 @@ footer,
     padding: 22px 18px 18px;
 }
 
-.brand {
+[data-testid="stSidebar"] h1 {
     display: flex;
     align-items: center;
     gap: 9px;
     margin: 2px 0 18px;
     font-size: 15px;
     font-weight: 600;
+    line-height: 1.2;
 }
 
-.brand-star {
+[data-testid="stSidebar"] h1::before {
+    content: "✻";
     color: var(--accent);
     font-size: 28px;
-    line-height: 1;
+    font-weight: 400;
 }
 
 .chat-search input {
@@ -368,7 +373,8 @@ div[data-testid="stChatMessage"] > div:last-child {
     min-width: 0;
 }
 
-div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) > div:last-child {
+div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+    > div:last-child {
     max-width: 72%;
     background: var(--beige);
     border-radius: 16px 16px 4px 16px;
@@ -385,17 +391,6 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) > 
     color: var(--muted);
     font-size: 11px;
     margin: 8px 0 6px;
-}
-
-.source-chip {
-    display: inline-block;
-    margin: 4px 5px 4px 0;
-    padding: 5px 9px;
-    border: 1px solid #DDD7C9;
-    border-radius: 999px;
-    background: #F5F2EA;
-    color: #625E56;
-    font-size: 11px;
 }
 
 .thinking {
@@ -442,7 +437,8 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) > 
     .empty-state {
         min-height: calc(100vh - 180px);
     }
-    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) > div:last-child {
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+        > div:last-child {
         max-width: 88%;
     }
 }
@@ -469,15 +465,19 @@ session_id = st.session_state.session_id
 
 if "current_conversation_id" not in st.session_state:
     st.session_state.current_conversation_id = None
+if "new_chat_requested" not in st.session_state:
+    st.session_state.new_chat_requested = False
 if "conversation_mode" not in st.session_state:
     st.session_state.conversation_mode = "genai"
 
 
 def _api_error(exc: requests.RequestException) -> str:
+    """Return a user-facing detail for a backend request error."""
     return _request_error_detail(exc)
 
 
 def _load_conversations(search: str = "") -> list[dict[str, Any]]:
+    """Fetch saved conversations, optionally filtered by title search."""
     try:
         params = {"search": search} if search else None
         response = requests.get(
@@ -493,6 +493,7 @@ def _load_conversations(search: str = "") -> list[dict[str, Any]]:
 
 
 def _load_conversation(conversation_id: str) -> None:
+    """Load a saved conversation, including each assistant message's sources."""
     try:
         response = requests.get(
             f"{BACKEND_URL}/conversations/{conversation_id}",
@@ -524,9 +525,35 @@ def _load_conversation(conversation_id: str) -> None:
         st.error(f"Could not open conversation: {_api_error(exc)}")
 
 
+def display_sources(sources: list[dict[str, Any]]) -> None:
+    """Render web links and document citations for an assistant response."""
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url") or source.get("link")
+        if source.get("type") == "web" or url:
+            title = source.get("title") or url or "Web source"
+            if url:
+                st.markdown(f"[{title}]({url})")
+            else:
+                st.markdown(str(title))
+            snippet = source.get("snippet")
+            if snippet:
+                st.caption(str(snippet))
+            continue
+
+        filename = source.get("filename") or source.get("source") or "Unknown"
+        citation = str(filename)
+        page = source.get("page")
+        if page is not None:
+            citation += f" · p. {page}"
+        st.markdown(f"📄 {citation}")
+
+
 def _group_conversations(
     conversations: list[dict[str, Any]],
 ) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Group conversations into recent date ranges for the sidebar."""
     now = datetime.now(timezone.utc)
     groups: dict[str, list[dict[str, Any]]] = {
         "Today": [],
@@ -555,7 +582,10 @@ def _group_conversations(
     return [(label, items) for label, items in groups.items() if items]
 
 
-if st.session_state.current_conversation_id is None:
+if (
+    st.session_state.current_conversation_id is None
+    and not st.session_state.new_chat_requested
+):
     initial_conversations = _load_conversations()
     if initial_conversations:
         st.session_state.current_conversation_id = initial_conversations[0]["id"]
@@ -585,18 +615,19 @@ if st.session_state.current_conversation_id is None:
             st.error(f"Could not open conversation: {_api_error(exc)}")
 
 with st.sidebar:
-    st.markdown(
-        '<div class="brand"><span class="brand-star">✻</span>'
-        '<span>Hybrid RAG Chatbot</span></div>',
-        unsafe_allow_html=True,
-    )
+    st.title("Hybrid RAG Chatbot")
+    st.caption("Answers with sources from documents and the web")
     if st.button("+ New chat", key="new_chat", use_container_width=True):
         st.session_state.messages = []
         st.session_state.current_conversation_id = None
+        st.session_state.new_chat_requested = True
         st.session_state.conversation_mode = "genai"
         st.rerun()
 
-    st.markdown('<div class="sidebar-section-title">Chats</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sidebar-section-title">Chats</div>',
+        unsafe_allow_html=True,
+    )
     chat_search = st.text_input(
         "Search chats",
         key="chat_search",
@@ -620,6 +651,7 @@ with st.sidebar:
                 key=f"chat_{conversation['id']}",
                 use_container_width=True,
             ):
+                st.session_state.new_chat_requested = False
                 _load_conversation(conversation["id"])
             with st.expander("...", expanded=False):
                 rename_key = f"rename_{conversation['id']}"
@@ -667,6 +699,7 @@ with st.sidebar:
                             == conversation["id"]
                         ):
                             st.session_state.current_conversation_id = None
+                            st.session_state.new_chat_requested = False
                             st.session_state.messages = []
                             st.session_state.conversation_mode = "genai"
                         st.rerun()
@@ -675,17 +708,31 @@ with st.sidebar:
                             f"Could not delete conversation: {_api_error(exc)}"
                         )
 
-    st.markdown('<div class="sidebar-section-title">Documents</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sidebar-section-title">Documents</div>',
+        unsafe_allow_html=True,
+    )
     uploaded_files = st.file_uploader(
         "Upload PDF, TXT, MD, or DOCX files",
         type=["pdf", "txt", "md", "docx"],
         accept_multiple_files=True,
         label_visibility="collapsed",
     )
-    if st.button("Process documents", disabled=not uploaded_files, use_container_width=True):
+    if st.button(
+        "Process documents",
+        disabled=not uploaded_files,
+        use_container_width=True,
+    ):
         try:
             multipart = [
-                ("files", (file.name, file.getvalue(), file.type or "application/octet-stream"))
+                (
+                    "files",
+                    (
+                        file.name,
+                        file.getvalue(),
+                        file.type or "application/octet-stream",
+                    ),
+                )
                 for file in uploaded_files
             ]
             response = requests.post(
@@ -712,7 +759,9 @@ with st.sidebar:
                     st.error(
                         f"Could not update conversation mode: {_api_error(exc)}"
                     )
-            st.success(f"Processed documents into {st.session_state.chunk_count} chunks.")
+            st.success(
+                f"Processed documents into {st.session_state.chunk_count} chunks."
+            )
         except requests.RequestException as exc:
             st.error(f"Could not process documents: {_request_error_detail(exc)}")
 
@@ -751,7 +800,10 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
 
-    st.markdown('<div class="sidebar-section-title">Settings</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sidebar-section-title">Settings</div>',
+        unsafe_allow_html=True,
+    )
     st.markdown(
         '<div class="settings-row"><span>Temperature</span>'
         f'<span>{st.session_state.temperature:.2f}</span></div>',
@@ -766,7 +818,10 @@ with st.sidebar:
         label_visibility="collapsed",
     )
 
-    st.markdown('<div class="sidebar-section-title">History</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sidebar-section-title">History</div>',
+        unsafe_allow_html=True,
+    )
     delete_history_confirm = st.checkbox(
         "Confirm delete all history",
         key="delete_all_history_confirm",
@@ -783,6 +838,7 @@ with st.sidebar:
             )
             response.raise_for_status()
             st.session_state.current_conversation_id = None
+            st.session_state.new_chat_requested = False
             st.session_state.messages = []
             st.session_state.conversation_mode = "genai"
             st.rerun()
@@ -849,14 +905,7 @@ with main_chat_placeholder:
                 )
                 sources = item.get("sources", [])
                 if sources:
-                    chips = []
-                    for source in sources:
-                        page = f" · p. {source['page']}" if source.get("page") else ""
-                        chips.append(
-                            f'<span class="source-chip">{source["id"]} · '
-                            f'{source["filename"]}{page}</span>'
-                        )
-                    st.markdown("".join(chips), unsafe_allow_html=True)
+                    display_sources(sources)
     st.markdown("</div>", unsafe_allow_html=True)
 
 if question := st.chat_input("How can I help you today?"):
@@ -869,6 +918,7 @@ if question := st.chat_input("How can I help you today?"):
             )
             create_response.raise_for_status()
             st.session_state.current_conversation_id = create_response.json()["id"]
+            st.session_state.new_chat_requested = False
         except requests.RequestException as exc:
             st.error(f"Could not create conversation: {_api_error(exc)}")
             st.stop()
@@ -921,14 +971,7 @@ if question := st.chat_input("How can I help you today?"):
                 unsafe_allow_html=True,
             )
             if result.get("sources"):
-                chips = []
-                for source in result["sources"]:
-                    page = f" · p. {source['page']}" if source.get("page") else ""
-                    chips.append(
-                        f'<span class="source-chip">{source["id"]} · '
-                        f'{source["filename"]}{page}</span>'
-                    )
-                st.markdown("".join(chips), unsafe_allow_html=True)
+                display_sources(result["sources"])
             if answer.strip():
                 st.session_state.messages.append(
                     {

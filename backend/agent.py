@@ -281,6 +281,7 @@ class HybridRAGAgent:
                 "message": message,
                 "history": history,
                 "mode": mode,
+                "sources": [],
             },
             config={
                 "run_name": "hybrid_rag_chat",
