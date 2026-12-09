@@ -12,7 +12,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
-BACKEND_URL = os.getenv("BACKEND_URL", "https://hybrid-rag-chatbot-1.onrender.com").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
 
 
 def _normalize_saved_content(content: Any) -> str:
