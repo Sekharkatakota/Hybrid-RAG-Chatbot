@@ -137,6 +137,7 @@ class ChatState(TypedDict, total=False):
     session_id: str
     message: str
     history: list[dict[str, str]]
+    temperature: float | None
     mode: str
     query: str
     documents: list[Document]
@@ -271,7 +272,11 @@ class HybridRAGAgent:
             shutil.rmtree(session_dir)
 
     def run_chat(
-        self, session_id: str, message: str, history: list[dict[str, str]]
+        self,
+        session_id: str,
+        message: str,
+        history: list[dict[str, str]],
+        temperature: float | None = None,
     ) -> dict[str, Any]:
         validate_session_id(session_id)
         mode = "rag" if self._collection_count(session_id) > 0 else "genai"
@@ -280,6 +285,7 @@ class HybridRAGAgent:
                 "session_id": session_id,
                 "message": message,
                 "history": history,
+                "temperature": temperature,
                 "mode": mode,
                 "sources": [],
             },
@@ -296,18 +302,24 @@ class HybridRAGAgent:
         }
 
     def chat(
-        self, session_id: str, message: str, history: list[dict[str, str]]
+        self,
+        session_id: str,
+        message: str,
+        history: list[dict[str, str]],
+        temperature: float | None = None,
     ) -> dict[str, Any]:
-        return self.run_chat(session_id, message, history)
+        return self.run_chat(session_id, message, history, temperature)
 
     def _embeddings(self) -> BGEEmbeddings:
         return BGEEmbeddings(_embedding_model_name())
 
-    def _llm(self, purpose: str) -> ChatGoogleGenerativeAI:
+    def _llm(
+        self, purpose: str, temperature: float | None = None
+    ) -> ChatGoogleGenerativeAI:
         key_name = "GENAI_GOOGLE_API_KEY" if purpose == "Gen AI" else "RAG_GOOGLE_API_KEY"
         return ChatGoogleGenerativeAI(
             model=_model_name(),
-            temperature=_temperature(),
+            temperature=_temperature() if temperature is None else temperature,
             google_api_key=_required_api_key(key_name, purpose),
         )
 
@@ -346,7 +358,7 @@ class HybridRAGAgent:
             f"Conversation:\n{history_text or '(no prior messages)'}\n\n"
             f"Latest question: {state['message']}"
         )
-        response = self._llm("RAG").invoke(prompt)
+        response = self._llm("RAG", state.get("temperature")).invoke(prompt)
         query = to_text(response.content).strip()
         return {"query": query or state["message"]}
 
@@ -375,7 +387,7 @@ class HybridRAGAgent:
             f"Question: {state['query']}\n\nPassages:\n{numbered}"
         )
         try:
-            response = self._llm("RAG").invoke(prompt)
+            response = self._llm("RAG", state.get("temperature")).invoke(prompt)
             numbers = [
                 int(number)
                 for number in re.findall(r"\d+", to_text(response.content))
@@ -435,7 +447,7 @@ class HybridRAGAgent:
             f"Context:\n{state.get('context', '') or '(no relevant context)'}\n\n"
             f"Question: {state['message']}"
         )
-        response = self._llm("RAG").invoke(prompt)
+        response = self._llm("RAG", state.get("temperature")).invoke(prompt)
         return {"answer": to_text(response.content).strip(), "mode": "rag"}
 
     def _generate_genai(self, state: ChatState) -> dict[str, str]:
@@ -449,5 +461,5 @@ class HybridRAGAgent:
             f"Recent conversation:\n{conversation or '(no prior messages)'}\n\n"
             f"User: {state['message']}"
         )
-        response = self._llm("Gen AI").invoke(prompt)
+        response = self._llm("Gen AI", state.get("temperature")).invoke(prompt)
         return {"answer": to_text(response.content).strip(), "mode": "genai"}

@@ -51,7 +51,8 @@ falls back to `GOOGLE_API_KEY`.
    <http://localhost:8000>.
 
 Uploaded files and Chroma data persist in the local `uploaded_files/` and
-`chroma_db/` folders.
+`chroma_db/` folders. Docker Compose stores chat history in its named
+`chat_history` volume; `docker compose down -v` removes that history.
 
 ## Tracing with LangSmith
 
@@ -69,9 +70,11 @@ Uploaded files and Chroma data persist in the local `uploaded_files/` and
 ## API
 
 - `POST /upload` — multipart form fields `session_id` and `files` (one or more).
-- `POST /chat` — JSON `{ "session_id": "...", "message": "...", "history": [] }`.
+- `POST /chat` — JSON `{ "session_id": "...", "message": "...", "history": [], "temperature": 0.2 }`.
+  `temperature` is optional and must be between 0 and 1.
   Returns `{ "answer": "...", "sources": [], "mode": "rag" | "genai" }`.
-- `POST /conversations` — create a saved conversation.
+- `POST /conversations` — create a saved conversation, optionally associating
+  it with a `session_id` so its indexed documents remain available when reopened.
 - `GET /conversations` — list or search saved conversations.
 - `GET /conversations/{id}` — load a conversation and its messages.
 - `PATCH /conversations/{id}` — rename a conversation or update its mode.
@@ -89,8 +92,15 @@ rename and delete controls, and automatic loading of the latest conversation
 after restart. User and assistant messages, including RAG source citations,
 are saved automatically.
 
-The Docker Compose backend mounts `chat_history.db` so history persists across
-container restarts. Add `chat_history.db` to local backups as needed.
+Local runs store chat history in `chat_history.db` at the project root. Docker
+Compose stores it in the named `chat_history` volume so a fresh checkout does
+not need a pre-created database file. Existing Docker history stored in the
+project-root database is not moved into the named volume automatically. Back
+up the database or Docker volume as needed.
+
+New conversations retain their document session ID, so reopening a chat
+continues to use its indexed documents. Older conversations have no saved
+session association and cannot recover one if it was already lost.
 
 ## Project structure
 

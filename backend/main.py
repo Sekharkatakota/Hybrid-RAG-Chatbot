@@ -31,6 +31,7 @@ from backend.history import (
     list_conversations,
     rename_conversation,
     search_conversations,
+    set_conversation_session_id,
 )
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -70,11 +71,13 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     history: list[dict[str, Any]] = Field(default_factory=list)
     conversation_id: str | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class ConversationCreateRequest(BaseModel):
     title: str = "New chat"
     mode: str = "genai"
+    session_id: str | None = None
 
 
 class ConversationRenameRequest(BaseModel):
@@ -254,7 +257,12 @@ async def upload(
 @app.post("/conversations")
 def create_chat_conversation(payload: ConversationCreateRequest) -> dict[str, object]:
     try:
-        return create_conversation(payload.title, payload.mode)
+        session_id = (
+            _session_or_422(payload.session_id)
+            if payload.session_id is not None
+            else None
+        )
+        return create_conversation(payload.title, payload.mode, session_id)
     except sqlite3.Error as exc:
         raise HTTPException(status_code=500, detail="Could not create conversation.") from exc
 
@@ -325,24 +333,29 @@ def delete_chat_conversation(conversation_id: str) -> dict[str, str]:
 
 @app.post("/chat")
 async def chat(request: ChatRequest) -> dict[str, object]:
-    session_id = _session_or_422(request.session_id)
+    conversation_id = request.conversation_id
     try:
+        existing = (
+            get_conversation(conversation_id) if conversation_id else None
+        )
+        stored_session_id = existing.get("session_id") if existing else None
+        session_id = _session_or_422(stored_session_id or request.session_id)
+        if conversation_id and existing and not stored_session_id:
+            set_conversation_session_id(conversation_id, session_id)
+
         result = await run_in_threadpool(
             agent.chat,
             session_id,
             request.message,
             _sanitize_history(request.history),
+            request.temperature,
         )
-        conversation_id = request.conversation_id
         try:
-            if conversation_id:
-                existing = get_conversation(conversation_id)
-            else:
-                existing = None
             if existing is None:
                 existing = create_conversation(
                     title=_fallback_title(request.message),
                     mode=result["mode"],
+                    session_id=session_id,
                 )
                 conversation_id = existing["id"]
 

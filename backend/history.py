@@ -6,21 +6,33 @@ All database access is parameterized and kept independent of the RAG agent.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from uuid import uuid4
 
 
-DB_PATH = (Path(__file__).resolve().parent.parent / "chat_history.db").resolve()
+DB_PATH = Path(
+    os.getenv(
+        "CHAT_HISTORY_DB",
+        str(Path(__file__).resolve().parent.parent / "chat_history.db"),
+    )
+).resolve()
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     connection = sqlite3.connect(DB_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 10000")
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def initialize_history() -> None:
@@ -32,6 +44,7 @@ def initialize_history() -> None:
                 id TEXT PRIMARY KEY,
                 title TEXT,
                 mode TEXT,
+                session_id TEXT,
                 created_at TIMESTAMP,
                 updated_at TIMESTAMP
             );
@@ -48,6 +61,11 @@ def initialize_history() -> None:
             );
             """
         )
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(conversations)")
+        }
+        if "session_id" not in columns:
+            connection.execute("ALTER TABLE conversations ADD COLUMN session_id TEXT")
 
 
 def _now() -> str:
@@ -56,17 +74,22 @@ def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def create_conversation(title: str = "New chat", mode: str = "genai") -> dict[str, Any]:
+def create_conversation(
+    title: str = "New chat",
+    mode: str = "genai",
+    session_id: str | None = None,
+) -> dict[str, Any]:
     """Create and return a conversation."""
     conversation_id = str(uuid4())
     now = _now()
     with _connect() as connection:
         connection.execute(
             """
-            INSERT INTO conversations (id, title, mode, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO conversations
+                (id, title, mode, session_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (conversation_id, title[:200], mode, now, now),
+            (conversation_id, title[:200], mode, session_id, now, now),
         )
     conversation = get_conversation(conversation_id)
     if conversation is None:
@@ -78,7 +101,7 @@ def get_conversation(conversation_id: str) -> dict[str, Any] | None:
     """Return one conversation by ID, or None if it does not exist."""
     with _connect() as connection:
         row = connection.execute(
-            "SELECT id, title, mode, created_at, updated_at "
+            "SELECT id, title, mode, session_id, created_at, updated_at "
             "FROM conversations WHERE id = ?",
             (conversation_id,),
         ).fetchone()
@@ -89,10 +112,27 @@ def list_conversations() -> list[dict[str, Any]]:
     """Return conversations ordered by their most recent update."""
     with _connect() as connection:
         rows = connection.execute(
-            "SELECT id, title, mode, created_at, updated_at "
+            "SELECT id, title, mode, session_id, created_at, updated_at "
             "FROM conversations ORDER BY updated_at DESC"
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def set_conversation_session_id(conversation_id: str, session_id: str) -> None:
+    """Associate a conversation with a document session if it has none."""
+    with _connect() as connection:
+        cursor = connection.execute(
+            "UPDATE conversations SET session_id = ? "
+            "WHERE id = ? AND session_id IS NULL",
+            (session_id, conversation_id),
+        )
+        if cursor.rowcount == 0:
+            row = connection.execute(
+                "SELECT id FROM conversations WHERE id = ?",
+                (conversation_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(conversation_id)
 
 
 def get_messages(conversation_id: str) -> list[dict[str, Any]]:
@@ -200,7 +240,7 @@ def search_conversations(query: str) -> list[dict[str, Any]]:
     pattern = f"%{query.strip()}%"
     with _connect() as connection:
         rows = connection.execute(
-            "SELECT id, title, mode, created_at, updated_at "
+            "SELECT id, title, mode, session_id, created_at, updated_at "
             "FROM conversations WHERE title LIKE ? ESCAPE '\\' "
             "ORDER BY updated_at DESC",
             (pattern,),

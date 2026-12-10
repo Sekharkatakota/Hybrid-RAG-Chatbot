@@ -455,6 +455,8 @@ if "chunk_count" not in st.session_state:
     st.session_state.chunk_count = 0
 if "processed_files" not in st.session_state:
     st.session_state.processed_files = []
+if "file_uploader_key" not in st.session_state:
+    st.session_state.file_uploader_key = str(uuid.uuid4())
 if "temperature" not in st.session_state:
     try:
         st.session_state.temperature = float(os.getenv("TEMPERATURE", "0.2"))
@@ -504,6 +506,13 @@ def _load_conversation(conversation_id: str) -> None:
         conversation = payload["conversation"]
         st.session_state.current_conversation_id = conversation["id"]
         st.session_state.conversation_mode = conversation.get("mode", "genai")
+        if conversation.get("session_id"):
+            st.session_state.session_id = conversation["session_id"]
+        else:
+            st.session_state.session_id = str(uuid.uuid4())
+        st.session_state.chunk_count = 0
+        st.session_state.processed_files = []
+        st.session_state.file_uploader_key = str(uuid.uuid4())
         st.session_state.messages = [
             {
                 "role": message["role"],
@@ -600,6 +609,10 @@ if (
             )
             initial_response.raise_for_status()
             initial_payload = initial_response.json()
+            initial_conversation = initial_payload["conversation"]
+            if initial_conversation.get("session_id"):
+                st.session_state.session_id = initial_conversation["session_id"]
+                session_id = st.session_state.session_id
             st.session_state.messages = [
                 {
                     "role": message["role"],
@@ -616,9 +629,15 @@ if (
 
 with st.sidebar:
     st.title("Hybrid RAG Chatbot")
-    st.caption("Answers with sources from documents and the web")
+    st.caption("Chat with Gemini and ask questions about your documents")
+    if os.getenv("DEBUG", "").strip().lower() in {"1", "true", "yes"}:
+        st.caption(f"Session ID: `{session_id}`")
     if st.button("+ New chat", key="new_chat", use_container_width=True):
+        st.session_state.session_id = str(uuid.uuid4())
         st.session_state.messages = []
+        st.session_state.chunk_count = 0
+        st.session_state.processed_files = []
+        st.session_state.file_uploader_key = str(uuid.uuid4())
         st.session_state.current_conversation_id = None
         st.session_state.new_chat_requested = True
         st.session_state.conversation_mode = "genai"
@@ -717,6 +736,7 @@ with st.sidebar:
         type=["pdf", "txt", "md", "docx"],
         accept_multiple_files=True,
         label_visibility="collapsed",
+        key=f"document_uploader_{st.session_state.file_uploader_key}",
     )
     if st.button(
         "Process documents",
@@ -913,7 +933,11 @@ if question := st.chat_input("How can I help you today?"):
         try:
             create_response = requests.post(
                 f"{BACKEND_URL}/conversations",
-                json={"title": "New chat", "mode": "genai"},
+                json={
+                    "title": "New chat",
+                    "mode": "genai",
+                    "session_id": session_id,
+                },
                 timeout=10,
             )
             create_response.raise_for_status()

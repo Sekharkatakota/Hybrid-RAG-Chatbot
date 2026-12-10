@@ -16,10 +16,11 @@ services:
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-hybrid-rag-chatbot}
       CHROMA_DIR: /app/chroma_db
       UPLOAD_DIR: /app/uploaded_files
+      CHAT_HISTORY_DB: /app/history/chat_history.db
     volumes:
       - ./chroma_db:/app/chroma_db
       - ./uploaded_files:/app/uploaded_files
-      - ./chat_history.db:/app/chat_history.db
+      - chat_history:/app/history
 
   frontend:
     build: .
@@ -30,3 +31,6 @@ services:
       BACKEND_URL: http://backend:8000
     depends_on:
       - backend
+
+volumes:
+  chat_history:
